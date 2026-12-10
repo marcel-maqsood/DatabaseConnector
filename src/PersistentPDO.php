@@ -6,6 +6,8 @@ namespace MazeDEV\DatabaseConnector;
 
 
 use PDO;
+use PDOStatement;
+use RuntimeException;
 
 class PersistentPDO
 {
@@ -86,10 +88,13 @@ class PersistentPDO
 		$stmt = $this->pdo->prepare($sql);
 		if (false === $stmt)
 		{
-			throw new \Exception\RuntimeException('PDO error: ' . $e->getMessage());
+			throw new RuntimeException("PDO error: SQL statement couldn't be prepared.");
 		}
 
-		$stmt->execute();
+		if (!$stmt->execute())
+		{
+			return null;
+		}
 		$result = $stmt->fetchObject();
 
 		if (! $result)
@@ -182,7 +187,9 @@ class PersistentPDO
 			throw new \RuntimeException("PDO error: SQL Statement couldn't be prepared.");
 		}
 
-		$stmt->execute($params);
+		if (!$stmt->execute($params)) {
+			return null;
+		}
 		$results = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 		if (empty($results)) {
@@ -190,6 +197,42 @@ class PersistentPDO
 		}
 
 		return $results;
+	}
+
+	/**
+	 * Read plain rows with bound parameters; an empty result is not a failure.
+	 * Use this for new reads that must not treat a failed query as missing data.
+	 */
+	public function fetchSqlStrict(string $sql, array $params = []): array
+	{
+		$stmt = $this->executePreparedSql($sql, $params);
+		if ($stmt === false) {
+			throw new RuntimeException('PDO error: SQL statement failed.');
+		}
+
+		return $stmt->fetchAll(PDO::FETCH_ASSOC);
+	}
+
+	/**
+	 * Run a parameterized write without starting or finalizing a transaction.
+	 * Returns the affected-row count (including 0), or false in silent PDO mode.
+	 */
+	public function executeSql(string $sql, array $params = []): int|false
+	{
+		$stmt = $this->executePreparedSql($sql, $params);
+
+		return $stmt === false ? false : $stmt->rowCount();
+	}
+
+	private function executePreparedSql(string $sql, array $params): PDOStatement|false
+	{
+		if ($this->showSqlLog === true) {
+			$this->sqlList[] = $sql;
+		}
+
+		$stmt = $this->pdo->prepare($sql);
+
+		return $stmt !== false && $stmt->execute($params) ? $stmt : false;
 	}
 
 	/**
@@ -218,7 +261,9 @@ class PersistentPDO
 			throw new \RuntimeException("PDO error: SQL Statement couldn't be prepared.");
 		}
 
-		$stmt->execute($params);
+		if (!$stmt->execute($params)) {
+			return null;
+		}
 		$results = $stmt->fetchAll(PDO::FETCH_OBJ);
 
 		if (empty($results)) {
@@ -294,14 +339,7 @@ class PersistentPDO
 
 		$stmt = $this->pdo->prepare($sql);
 
-		if ($stmt === null)
-		{
-			throw new \Exception\RuntimeException('PDO error: ' . $e->getMessage());
-		}
-
-
-
-		return $stmt->execute();
+		return $stmt !== false && $stmt->execute();
 	}
 
 	/**
@@ -319,10 +357,14 @@ class PersistentPDO
 	 */
 	public function insert($table, array $inserts, $debug = false) : int|bool
 	{
+		$ownsTransaction = !$this->pdo->inTransaction();
+		if ($ownsTransaction && !$this->pdo->beginTransaction())
+		{
+			return false;
+		}
+
 		try
 		{
-			$this->pdo->beginTransaction();
-
 			$sql = "INSERT INTO " . $table . " " . $this->generateInsertString($inserts);
 
 			if($this->showSqlLog === true){
@@ -337,25 +379,25 @@ class PersistentPDO
 
 			$stmt = $this->pdo->prepare($sql);
 
-			if (false === $stmt)
+			if ($stmt === false || !$stmt->execute())
 			{
-				throw new \Exception\RuntimeException('PDO error: ' . $this->pdo->errorInfo());
+				return false;
 			}
 
-			if ($stmt->execute())
+			$lastInsertId = (int) $this->pdo->lastInsertId();
+			if ($ownsTransaction && !$this->pdo->commit())
 			{
-				$lastInsertId = (int) $this->pdo->lastInsertId();
-				$this->pdo->commit();
-				return $lastInsertId;
+				return false;
 			}
 
-			$this->pdo->rollBack();
-			return false;
+			return $lastInsertId;
 		}
-		catch (\Exception $e)
+		finally
 		{
-			$this->pdo->rollBack();
-			throw $e;
+			if ($ownsTransaction && $this->pdo->inTransaction())
+			{
+				$this->pdo->rollBack();
+			}
 		}
 	}
 
@@ -381,12 +423,7 @@ class PersistentPDO
 		}
 
 		$stmt = $this->pdo->prepare($sql);
-		if (false === $stmt)
-		{
-			throw new \Exception\RuntimeException('PDO error: ' . $e->getMessage());
-		}
-
-		return $stmt->execute();
+		return $stmt !== false && $stmt->execute();
 	}
 
 

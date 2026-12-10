@@ -26,5 +26,8 @@
     "require": {
         "webmozart/assert": "^1.11",
         "psr/container": "^1.0"
+    },
+    "scripts": {
+        "test": "@php tests/persistent-pdo.php"
     }
 }

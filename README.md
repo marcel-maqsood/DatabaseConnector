@@ -89,6 +89,28 @@ This is extremly useful when you need to make edge-case queries like checks for 
 
 Just like getAll() - It returns either ```null``` or an ```array``` filled with keys and values where every value is a ```string```.
 
+#### Parameterized queries for new code
+
+Use placeholders for values. SQL syntax such as table names, column names and
+sort directions must come from trusted application code or a fixed allowlist.
+
+- `fetchSqlStrict($sql, $params = [])` returns plain associative rows, or `[]`
+  if a successful query finds no rows. A failed prepare or execute in silent
+  PDO mode raises a generic `RuntimeException`. Use this when an empty result
+  must be distinguished from a query failure. The legacy `fetchSql`, `get`
+  and `getAllBase` retain their existing return formats.
+- `executeSql($sql, $params = [])` returns an affected-row count (including
+  `0`) or `false` on a failed prepare or execute in silent PDO mode. It
+  leaves transaction ownership with the caller. PDO exceptions still
+  propagate when the connection is configured to throw.
+
+```php
+$rows = $database->fetchSqlStrict('SELECT name FROM people WHERE personId = :id', ['id' => 3]);
+$affected = $database->executeSql('UPDATE people SET name = :name WHERE personId = :id', [
+    'name' => 'Beispiel',
+    'id'   => 3,
+]);
+```
 
 
 #### update() ####
@@ -120,7 +142,10 @@ It receives the follwing params:
 
 $inserts array is defined like $updates array of update().
 
-This function either returns the ID of the inserted row or false, if there was an issue with the statement.
+This function returns the ID of the inserted row or `false` on a failed
+statement in silent PDO mode. If the caller already opened a transaction,
+`insert()` participates without committing or rolling it back. Otherwise it
+opens and finalizes its own transaction.
 
 
 
@@ -173,4 +198,9 @@ As stated earlier, conditions can either be a string (x = y) without appended "W
 ```
 
 This insures that you can either use simple conditions for only certain cols and tables or even conditions that need to contain some more logic, as: if ´COL´ IS NOT NULL then use ´COL´ otherwise use ´otherCOL´
+
+## Tests
+
+Run `composer test` with `pdo_sqlite` enabled. The regression checks use a
+temporary in-memory database and never connect to a configured application DB.
 
